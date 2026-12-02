@@ -376,6 +376,101 @@ class FilterUpdateCertificateContextTest(TestCase):
         self.assertEqual(context["accomplishment_copy_course_description"], "Your grade is 85")
 
     @patch_log
+    def test_update_context_with_interpolated_strings_refuses_attribute_and_index_access(self, mock_log: Mock):
+        """
+        Attribute/index access in course-provided strings must fail safely and not leak data.
+        """
+        for template in ("{user_certificate.__class__}", "{x[0]}", "{x.y}", "{user_certificate.user.email}"):
+            with self.subTest(template=template):
+                mock_log.reset_mock()
+                context = {"course_grade": "85", "user_certificate": self.user_certificate, "x": [1]}
+                nau_cert_settings = {"interpolated_strings": {"copy": {"en": template}}}
+
+                self.filter._update_context_with_interpolated_strings(context, nau_cert_settings, "en")
+
+                self.assertNotIn("copy", context)
+                mock_log.error.assert_called_once()
+
+    def test_update_context_with_interpolated_strings_none_values(self):
+        """
+        Nullable profile fields (None) keep rendering as before.
+        """
+        context = {"cc_first_name": None, "cc_last_name": None}
+        nau_cert_settings = {"interpolated_strings": {"copy": {"en": "Done by {cc_first_name} {cc_last_name}"}}}
+
+        self.filter._update_context_with_interpolated_strings(context, nau_cert_settings, "en")
+
+        self.assertEqual(context["copy"], "Done by None None")
+
+    @patch_log
+    def test_update_context_with_interpolated_strings_unsupported_format_spec(self, mock_log: Mock):
+        """
+        A format spec the value does not support (TypeError) is logged and skipped.
+        """
+        context = {"cc_first_name": None}
+        nau_cert_settings = {"interpolated_strings": {"copy": {"en": "{cc_first_name:>10}"}}}
+
+        self.filter._update_context_with_interpolated_strings(context, nau_cert_settings, "en")
+
+        self.assertNotIn("copy", context)
+        mock_log.error.assert_called_once()
+
+    @patch_log
+    def test_update_context_with_interpolated_strings_huge_format_spec(self, mock_log: Mock):
+        """
+        A huge width/precision is refused instead of exhausting memory.
+        """
+        context = {"course_percent_grade": 0.85}
+        nau_cert_settings = {"interpolated_strings": {"copy": {"en": "{course_percent_grade:.999999999f}"}}}
+
+        self.filter._update_context_with_interpolated_strings(context, nau_cert_settings, "en")
+
+        self.assertNotIn("copy", context)
+        mock_log.error.assert_called_once()
+
+    @patch_log
+    def test_update_context_with_interpolated_strings_non_string_template(self, mock_log: Mock):
+        """
+        A non-string template is skipped instead of raising.
+        """
+        context = {"course_grade": "85"}
+        nau_cert_settings = {"interpolated_strings": {"copy": {"en": 123}}}
+
+        self.filter._update_context_with_interpolated_strings(context, nau_cert_settings, "en")
+
+        self.assertNotIn("copy", context)
+        mock_log.error.assert_called_once()
+
+    def test_update_context_with_interpolated_strings_number_formats(self):
+        """
+        Formats in use in production courses still render.
+        """
+        context = {"course_percent_grade": 0.853}
+        nau_cert_settings = {
+            "interpolated_strings": {"copy": {"en": "{course_percent_grade:.0%} / {course_percent_grade:.1%}"}}
+        }
+
+        self.filter._update_context_with_interpolated_strings(context, nau_cert_settings, "en")
+
+        self.assertEqual(context["copy"], "85% / 85.3%")
+
+    @patch_log
+    def test_course_qualitative_grade_refuses_attribute_access(self, mock_log: Mock):
+        """
+        A malicious grade_round_format falls back to the plain grade.
+        """
+        context = {"course_percent_grade": 0.85, "user_certificate": self.user_certificate}
+        for grade_round_format in ("user_certificate.__class__", "course_percent_grade.real", "user_certificate[0]"):
+            with self.subTest(grade_round_format=grade_round_format):
+                mock_log.reset_mock()
+                config = {"grade_round_format": grade_round_format}
+
+                self.filter._course_qualitative_grade(self.user, self.course, context, config, "en")
+
+                mock_log.error.assert_called_once()
+                self.assertEqual(context["course_grade_rounded"], "0.85")
+
+    @patch_log
     def test_update_context_with_interpolated_strings_format_error(self, mock_log: Mock):
         """
         Test _update_context_with_interpolated_strings with formatting error.

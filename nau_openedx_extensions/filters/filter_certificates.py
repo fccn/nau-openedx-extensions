@@ -31,6 +31,7 @@ from nau_openedx_extensions.edxapp_wrapper.certificates import (
 )
 from nau_openedx_extensions.edxapp_wrapper.course_module import get_course
 from nau_openedx_extensions.edxapp_wrapper.grades import get_course_grades
+from nau_openedx_extensions.filters.safe_format import safe_format
 
 log = logging.getLogger(__name__)
 
@@ -314,7 +315,7 @@ class FilterUpdateCertificateContext(PipelineStep):
                 grade_round_format += "}"
 
             if grade_round_format:
-                grade_rounded = grade_round_format.format(**context)
+                grade_rounded = safe_format(grade_round_format, context)
                 # clear `%` character
                 grade_rounded = grade_rounded.replace("%", "")
         except Exception:  # pylint: disable=broad-except
@@ -441,8 +442,8 @@ class FilterUpdateCertificateContext(PipelineStep):
             for key, value in interpolated_strings.items():
                 try:
                     # Also try to translate the string if defined in platform .po
-                    formatted_string = _(value).format(**context)  # pylint: disable=translation-of-non-string
-                except (ValueError, AttributeError, KeyError):
+                    formatted_string = safe_format(_(value), context)  # pylint: disable=translation-of-non-string
+                except (ValueError, AttributeError, KeyError, TypeError):
                     log.error("Failed to add value (%s) as formatted string in the certificate context", value)
                     continue
                 else:
