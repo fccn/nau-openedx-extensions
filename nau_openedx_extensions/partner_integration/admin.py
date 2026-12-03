@@ -81,7 +81,7 @@ class SSOPartnerIntegrationAdmin(admin.ModelAdmin):
         'created_at',
         'updated_at',
     )
-    list_filter = ('partner_client',)
+    list_filter = ('partner_client', 'user__is_staff', 'user__is_superuser')
     raw_id_fields = ('user',)
     search_fields = (
         'user__username',

@@ -1,0 +1,31 @@
+## mako
+<%page expression_filter="h"/>
+<%! from django.utils.translation import gettext as _ %>
+## Standalone page asking the logged-in user to confirm a new partner SSO link.
+<%namespace name='static' file='/static_content.html'/>
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${_("Link your NAU account")}</title>
+  ${static.css(group='style-main-v1')}
+</head>
+<body class="view-in-course">
+  <main class="container" style="max-width: 40rem; margin: 3rem auto; padding: 0 1rem;">
+    <h1>${_("Link your NAU account")}</h1>
+    <p>
+      ${_("{partner} asked to link your {partner} account to your NAU account {username}.").format(partner=partner_name, username=username)}
+    </p>
+    <p>
+      ${_("After linking, anyone who signs in to {partner} with this account will be signed in to NAU as you. Only continue if you started this from {partner}.").format(partner=partner_name)}
+    </p>
+    <form method="post" action="${confirm_url}">
+      <input type="hidden" name="csrfmiddlewaretoken" value="${csrf_token}">
+      <input type="hidden" name="nonce" value="${nonce}">
+      <button type="submit" name="action" value="confirm" class="btn btn-primary">${_("Link my account")}</button>
+      <button type="submit" name="action" value="cancel" class="btn btn-secondary">${_("Cancel")}</button>
+    </form>
+  </main>
+</body>
+</html>

@@ -15,12 +15,14 @@ from rest_framework.test import APIClient
 from nau_openedx_extensions.partner_integration.factories import PartnerAPIClientFactory, SSOPartnerIntegrationFactory
 from nau_openedx_extensions.partner_integration.models import SSOPartnerIntegration
 from nau_openedx_extensions.partner_integration.serializers import SSOUserSerializer
+from nau_openedx_extensions.partner_integration.views import SSO_PENDING_LINK_SESSION_KEY
 
 Application = get_application_model()
 
 AUTH_TOKEN_ENDPOINT = "/nau-openedx-extensions/partner-integration/auth-token/"
 MANAGE_ENDPOINT = "/nau-openedx-extensions/partner-integration/sso/manage/"
 AUTHORIZE_ENDPOINT = "/nau-openedx-extensions/partner-integration/sso/authorize/"
+CONFIRM_ENDPOINT = "/nau-openedx-extensions/partner-integration/sso/confirm/"
 DEFAULT_NAU_URI = "https://www.nau.edu.pt"
 CALLBACK_URI = "https://example.com/auth/callback"
 PARTNER_SECRET = "correct_password"
@@ -331,6 +333,15 @@ class TestSSOAuthorizationFlow(TransactionTestCase):
 
         return self.client.get(AUTHORIZE_ENDPOINT, params)
 
+    def confirm_link(self, response):
+        """Follows the redirect to the confirmation page and confirms the link, as the user would."""
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, CONFIRM_ENDPOINT)
+        self.assertEqual(self.client.get(response.url).status_code, 200)
+
+        nonce = self.client.session[SSO_PENDING_LINK_SESSION_KEY]["nonce"]
+        return self.client.post(response.url, {"nonce": nonce, "action": "confirm"})
+
     def login(self, username="userexample"):
         self.assertTrue(self.client.login(username=username, password="correct_password"))
 
@@ -368,6 +379,8 @@ class TestSSOAuthorizationFlow(TransactionTestCase):
         self.login()
 
         response = self.authorize("123456789")
+        self.assertFalse(SSOPartnerIntegration.objects.exists())
+        response = self.confirm_link(response)
 
         self.assert_callback(response, self.user, "123456789")
         sso_register = SSOPartnerIntegration.objects.get()
@@ -398,7 +411,7 @@ class TestSSOAuthorizationFlow(TransactionTestCase):
         self.assertFalse(SSOPartnerIntegration.objects.exists())
 
         self.login("intended")
-        response = self.authorize("123456789")
+        response = self.confirm_link(self.authorize("123456789"))
 
         self.assert_callback(response, intended_user, "123456789")
         sso_register = SSOPartnerIntegration.objects.get()
@@ -407,7 +420,7 @@ class TestSSOAuthorizationFlow(TransactionTestCase):
 
         # The account that was unlinked is free to be linked again, with another identification.
         self.login()
-        response = self.authorize("987654321")
+        response = self.confirm_link(self.authorize("987654321"))
         self.assert_callback(response, self.user, "987654321")
         self.assertEqual(SSOPartnerIntegration.objects.count(), 2)
 

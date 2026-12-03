@@ -1,10 +1,20 @@
 """Views for data extraction endpoints."""
 import logging
+import time
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError
+from django.http import HttpResponse
 from django.shortcuts import redirect
+from django.template.loader import render_to_string
+from django.urls import reverse
+from django.utils.crypto import constant_time_compare, get_random_string
+from django.utils.decorators import method_decorator
+from django.views import View
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_protect
 from oauth2_provider.models import get_application_model
 from oauth2_provider.views import AuthorizationView
 from rest_framework import status
@@ -32,6 +42,7 @@ from nau_openedx_extensions.partner_integration.oauth_authentication import (
     ClientJWTAuthentication,
     IsAuthenticatedPartnerAPIClient,
 )
+from nau_openedx_extensions.partner_integration.privileged_accounts import is_privileged_account
 from nau_openedx_extensions.partner_integration.serializers import (
     CompleteCertificateDataSerializer,
     CompleteEnrollmentDataSerializer,
@@ -44,6 +55,35 @@ from nau_openedx_extensions.partner_integration.serializers import (
 logger = logging.getLogger(__name__)
 
 Application = get_application_model()
+
+DEFAULT_PARTNER_SSO_REDIRECT_URI = getattr(settings, "DEFAULT_PARTNER_SSO_REDIRECT_URI", "https://www.nau.edu.pt")
+
+# Errors sent back to the partner. `SSO_LINK_REFUSED_ERROR` carries no account data, but it is only
+# returned for privileged accounts, so a token holder who tries an external ID can tell that it is one.
+SSO_LINK_CONFLICT_ERROR = "sso_link_conflict"
+SSO_LINK_REFUSED_ERROR = "sso_link_refused"
+SSO_LINK_CANCELLED_ERROR = "sso_link_cancelled"
+
+SSO_PENDING_LINK_SESSION_KEY = "nau_partner_sso_pending_link"
+SSO_PENDING_LINK_TTL_SECONDS = getattr(settings, "PARTNER_SSO_LINK_CONFIRMATION_TTL_SECONDS", 600)
+
+
+def redirect_to_partner_with_error(application, error):
+    """Redirects back to the partner's registered redirect URI with an identifiable error.
+
+    Without a redirect URI configured the error is sent to the default NAU page, where
+    the partner can not read it.
+    """
+    if application.redirect_uris:
+        return redirect(f"{application.redirect_uris}/?error={error}")
+
+    logger.warning(
+        f"SSO: application '{application.client_id}' has no redirect URI configured, so the error "
+        f"'{error}' is reported on the default NAU page, where the partner cannot read it. "
+        "Configure a redirect URI for this application."
+    )
+
+    return redirect(f"{DEFAULT_PARTNER_SSO_REDIRECT_URI}/?error={error}")
 
 
 class DataExtractorPagination(PageNumberPagination):
@@ -467,13 +507,9 @@ class CustomAuthorizationView(AuthorizationView):
     Full override of the authorization screen and decisions.
     """
 
-    DEFAULT_PARTNER_SSO_REDIRECT_URI = getattr(
-        settings,
-        "DEFAULT_PARTNER_SSO_REDIRECT_URI",
-        "https://www.nau.edu.pt"
-    )
+    DEFAULT_PARTNER_SSO_REDIRECT_URI = DEFAULT_PARTNER_SSO_REDIRECT_URI
 
-    SSO_LINK_CONFLICT_ERROR = "sso_link_conflict"
+    SSO_LINK_CONFLICT_ERROR = SSO_LINK_CONFLICT_ERROR
 
     # Marks a request that already restarted the SSO flow once, so the restart is
     # provably a one shot instead of relying only on `logout` having succeeded.
@@ -517,12 +553,22 @@ class CustomAuthorizationView(AuthorizationView):
         try:
             partner_client = ClientJWTAuthentication().validate_token_data_and_return_client(jwt_token)
             # Gets the application, if it does not exists throws an exception
-            Application.objects.get(client_id=client_id)
-            sso_register = SSOPartnerIntegration.objects.get(
+            application = Application.objects.get(client_id=client_id)
+            sso_register = SSOPartnerIntegration.objects.select_related("user").get(
                 external_user_id=external_user_id, partner_client=partner_client)
 
             if not sso_register.partner_client.is_active:
                 raise PartnerIntegrationInactiveClientException()
+
+            if is_privileged_account(sso_register.user):
+                # Checked before looking at the session, so no login, logout or redirect
+                # carrying the account happens. It also covers links that already existed,
+                # and accounts that became privileged after they were linked.
+                logger.warning(
+                    f"CustomAuthorizationView: refusing the SSO of partner client '{partner_client.name}', "
+                    "the linked account is a privileged account."
+                )
+                return redirect_to_partner_with_error(application, SSO_LINK_REFUSED_ERROR)
 
             authenticate(request=request)
             if request.user.is_authenticated and request.user != sso_register.user:
@@ -555,7 +601,7 @@ class CustomAuthorizationView(AuthorizationView):
         except Application.DoesNotExist:
             return redirect(self.DEFAULT_PARTNER_SSO_REDIRECT_URI)
         except SSOPartnerIntegration.DoesNotExist:
-            return self.handle_sso_registration(request.user, external_user_id, client_id, jwt_token)
+            return self.handle_sso_registration(request, external_user_id, client_id, jwt_token)
         except Exception as e:  # pylint: disable=broad-except
             logger.error(
                 "CustomAuthorizationView: Unexpected error occurred during SSO.", exc_info=e)
@@ -563,8 +609,14 @@ class CustomAuthorizationView(AuthorizationView):
 
         return super().dispatch(request, *args, **kwargs)
 
-    def handle_sso_registration(self, user, external_user_id, sso_client_id, jwt_token):
-        """This method handles the SSO register. It only creates new registers.
+    def handle_sso_registration(self, request, external_user_id, sso_client_id, jwt_token):
+        """This method handles the SSO register. It only prepares new registers.
+
+        A new link is never created by this request: a GET carrying the partner token is
+        not proof that the logged in user wants to be linked. The request is stored in
+        the user's session and the user is sent to `PartnerSSOLinkConfirmationView`,
+        which creates the link after a CSRF protected POST. Privileged accounts are
+        refused here, before anything is stored.
 
         An existing link is never reassigned here: the authenticated NAU session is not
         proof that the person driving the partner side is the owner of that link. A user
@@ -576,12 +628,19 @@ class CustomAuthorizationView(AuthorizationView):
         operation, served by `PartnerSSOManagementView.patch`.
         """
         try:
-            User = get_user_model()
-            if not isinstance(user, User):
+            user = request.user
+            if not isinstance(user, get_user_model()):
                 return self.handle_no_permission()
 
             partner_client = ClientJWTAuthentication().validate_token_data_and_return_client(jwt_token)
             application = Application.objects.get(client_id=sso_client_id)
+
+            if is_privileged_account(user):
+                logger.warning(
+                    f"CustomAuthorizationView: refusing to link a privileged account to partner client "
+                    f"'{partner_client.name}'."
+                )
+                return redirect_to_partner_with_error(application, SSO_LINK_REFUSED_ERROR)
 
             sso_register = SSOPartnerIntegration.objects.filter(
                 user=user, partner_client=partner_client).first()
@@ -594,18 +653,15 @@ class CustomAuthorizationView(AuthorizationView):
                 return self.handle_sso_link_conflict(application)
 
             if not sso_register:
-                try:
-                    SSOPartnerIntegration.objects.create(
-                        partner_client=partner_client,
-                        user=user,
-                        external_user_id=external_user_id,
-                    )
-                except IntegrityError:
-                    logger.warning(
-                        f"CustomAuthorizationView: external user ID is already linked to another NAU user "
-                        f"for partner client '{partner_client.name}'. Refusing to create a second link."
-                    )
-                    return self.handle_sso_link_conflict(application)
+                request.session[SSO_PENDING_LINK_SESSION_KEY] = {
+                    "nonce": get_random_string(32),
+                    "user_id": user.id,
+                    "partner_client_id": partner_client.id,
+                    "client_id": sso_client_id,
+                    "external_user_id": external_user_id,
+                    "created_at": time.time(),
+                }
+                return redirect(reverse("nau-openedx-extensions:nau_partner_sso_link_confirmation"))
 
             uri = (
                 f"{application.redirect_uris}/?nau_user={user.username}"
@@ -632,16 +688,104 @@ class CustomAuthorizationView(AuthorizationView):
         can tell the user what happened, instead of to the default NAU page where the
         partner would never see it.
         """
-        if application.redirect_uris:
-            return redirect(f"{application.redirect_uris}/?error={self.SSO_LINK_CONFLICT_ERROR}")
+        return redirect_to_partner_with_error(application, self.SSO_LINK_CONFLICT_ERROR)
 
-        logger.warning(
-            f"CustomAuthorizationView: application '{application.client_id}' has no redirect URI "
-            "configured, so the SSO link conflict is reported on the default NAU page, where the "
-            "partner cannot read it. Configure a redirect URI for this application."
-        )
 
-        return redirect(f"{self.DEFAULT_PARTNER_SSO_REDIRECT_URI}/?error={self.SSO_LINK_CONFLICT_ERROR}")
+@method_decorator(never_cache, name="dispatch")
+@method_decorator(csrf_protect, name="dispatch")
+class PartnerSSOLinkConfirmationView(View):
+    """
+    Asks the logged in user to confirm a new partner SSO link, and creates it.
+
+    `CustomAuthorizationView` only stores the pending request in the session. Here the
+    link is created by a POST protected by CSRF and by a single use nonce, so a crafted
+    URL opened by a logged in user can not link their account. Nothing from the partner
+    request is taken from the URL or from the form, except the nonce.
+    """
+
+    http_method_names = ["get", "post"]
+
+    def _pending_link(self, request):
+        """The valid pending request of the session, or `None`."""
+        pending = request.session.get(SSO_PENDING_LINK_SESSION_KEY)
+
+        if not isinstance(pending, dict) or not request.user.is_authenticated:
+            return None
+
+        expired = time.time() - pending.get("created_at", 0) > SSO_PENDING_LINK_TTL_SECONDS
+        if expired or pending.get("user_id") != request.user.id:
+            request.session.pop(SSO_PENDING_LINK_SESSION_KEY, None)
+            return None
+
+        return pending
+
+    def get(self, request):
+        """Renders the confirmation page."""
+        pending = self._pending_link(request)
+        if not pending:
+            return redirect(DEFAULT_PARTNER_SSO_REDIRECT_URI)
+
+        partner_client = PartnerAPIClient.objects.filter(id=pending["partner_client_id"], is_active=True).first()
+        if not partner_client or is_privileged_account(request.user):
+            request.session.pop(SSO_PENDING_LINK_SESSION_KEY, None)
+            return redirect(DEFAULT_PARTNER_SSO_REDIRECT_URI)
+
+        return HttpResponse(render_to_string(
+            "partner_integration/confirm_sso_link.html",
+            {
+                "partner_name": partner_client.name,
+                "username": request.user.username,
+                "nonce": pending["nonce"],
+                "confirm_url": reverse("nau-openedx-extensions:nau_partner_sso_link_confirmation"),
+            },
+            request=request,
+        ))
+
+    def post(self, request):
+        """Creates the link when the user confirms, or discards the request when they cancel."""
+        pending = self._pending_link(request)
+        if not pending or not constant_time_compare(str(request.POST.get("nonce", "")), pending["nonce"]):
+            return redirect(DEFAULT_PARTNER_SSO_REDIRECT_URI)
+
+        # Single use: the pending request is gone whatever the outcome is.
+        request.session.pop(SSO_PENDING_LINK_SESSION_KEY, None)
+
+        application = Application.objects.filter(client_id=pending["client_id"]).first()
+        if not application:
+            return redirect(DEFAULT_PARTNER_SSO_REDIRECT_URI)
+
+        if request.POST.get("action") != "confirm":
+            return redirect_to_partner_with_error(application, SSO_LINK_CANCELLED_ERROR)
+
+        partner_client = PartnerAPIClient.objects.filter(id=pending["partner_client_id"], is_active=True).first()
+        if not partner_client:
+            return redirect(DEFAULT_PARTNER_SSO_REDIRECT_URI)
+
+        user = request.user
+        external_user_id = pending["external_user_id"]
+
+        try:
+            SSOPartnerIntegration.objects.create(
+                partner_client=partner_client,
+                user=user,
+                external_user_id=external_user_id,
+            )
+        except ValidationError:
+            logger.warning(
+                f"PartnerSSOLinkConfirmationView: refusing to link a privileged account to partner client "
+                f"'{partner_client.name}'."
+            )
+            return redirect_to_partner_with_error(application, SSO_LINK_REFUSED_ERROR)
+        except IntegrityError:
+            # The unique constraints decide a concurrent or repeated link: the user is already
+            # linked to this partner client, or the external user ID belongs to another user.
+            logger.warning(
+                f"PartnerSSOLinkConfirmationView: the link conflicts with an existing one for partner "
+                f"client '{partner_client.name}'. Refusing to create it."
+            )
+            return redirect_to_partner_with_error(application, SSO_LINK_CONFLICT_ERROR)
+
+        return redirect(f"{application.redirect_uris}/?nau_user={user.username}&external_user_id={external_user_id}")
 
 
 class PartnerSSOManagementView(APIView):
@@ -798,6 +942,13 @@ class PartnerSSOManagementView(APIView):
                 sso_register.external_user_id = new_external_user_id
                 try:
                     sso_register.save()
+                except ValidationError:
+                    # A link of a privileged account is never kept alive by updating it.
+                    # The partner can still remove it, and gets no hint about the reason.
+                    logger.error("PartnerSSOManagementView: refusing to update a link that can not be used.")
+
+                    return Response(
+                        {"error": "This SSO register can not be updated."}, status=status.HTTP_403_FORBIDDEN)
                 except IntegrityError:
                     # The unique constraint on `(partner_client, external_user_id)` decides
                     # this, so a read beforehand would only repeat the same answer while

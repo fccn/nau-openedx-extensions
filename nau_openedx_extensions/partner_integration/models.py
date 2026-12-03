@@ -9,6 +9,7 @@ from django.db import models
 
 from nau_openedx_extensions.edxapp_wrapper.certificates import GeneratedCertificate
 from nau_openedx_extensions.edxapp_wrapper.content import CourseOverview
+from nau_openedx_extensions.partner_integration.privileged_accounts import ensure_not_privileged
 
 logger = logging.getLogger(__name__)
 
@@ -234,6 +235,22 @@ class SSOPartnerIntegration(models.Model):
                 name="unique_sso_link_per_partner_client_and_external_user",
             ),
         ]
+
+    def clean(self):
+        """Refuses to link a privileged account, so the admin shows a validation error."""
+        super().clean()
+        if self.user_id:
+            ensure_not_privileged(self.user)
+
+    def save(self, *args, **kwargs):
+        """Refuses to persist a link of a privileged account, whichever way it was requested.
+
+        `bulk_create` and `QuerySet.update` skip `save`, which is why the SSO flow also
+        checks the user when it authorizes a request.
+        """
+        if self.user_id:
+            ensure_not_privileged(self.user)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         """String representation of the SSOPartnerIntegration."""

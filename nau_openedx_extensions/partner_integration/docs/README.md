@@ -317,9 +317,11 @@ This module lays the foundation for future partner integrations and ensures comp
 
 It classifies mainly in three states, in quick words:
 
-- A user that comes from the partner platform and has no SSO register. It redirects to login page, and the register is created for the user that authenticates.
+- A user that comes from the partner platform and has no SSO register. It redirects to login page, then asks the user to confirm the link, and the register is created only when the user confirms.
 - A user that comes from the partner platform and has SSO register. It redicts to the `redirect_uri` in the url.
 - A user that comes from the partner platform and has SSO register, but with a different `external_user_id`. The flow is refused with the `sso_link_conflict` error, and the existing register is left untouched. Changing the `external_user_id` of a register is done through the SSO management endpoint.
+
+- A staff or superuser account is never logged in nor linked. The flow is refused with the `sso_link_refused` error. See [Privileged accounts](#privileged-accounts).
 
 ### Important
 - All the flow respects our instance as the SSO authentication server.
@@ -386,7 +388,8 @@ This view overrides the OAuth2 authorization process.
 ### Methods descriptions:
 `dispatch()`: decides who the user is and what to do
 `get()`: decides where to send the user
-`handle_sso_registration()`: creates the user SSO register, and refuses to reassign an existing one.
+`handle_sso_registration()`: refuses privileged accounts and the reassignment of an existing register, and otherwise stores the request in the session and sends the user to the confirmation page. It never creates the register.
+`PartnerSSOLinkConfirmationView`: shows the confirmation page, and creates the register on the user's CSRF protected POST.
 `handle_sso_link_conflict()`: redirects back to the partner with the `sso_link_conflict` error.
 
 
@@ -416,10 +419,12 @@ No `SSOPartnerIntegration` exists for the given `external_user_id`:
 #### What we do:
 - Redirect the user to the login page
 - After login, `handle_sso_registration()` is called
-- A new `SSOPartnerIntegration` is created
-- links the local user
-- stores the `external_user_id`
-- User is redirected back to the partner callback
+- The request (partner client, application and `external_user_id`) is stored in the user's session under a single use nonce, and the user is redirected to `sso/confirm/`. Nothing is created yet.
+- The confirmation page tells the user which partner is asking and which NAU account would be linked
+- When the user confirms (POST, CSRF protected, with the nonce), a new `SSOPartnerIntegration` is created, linking the local user and storing the `external_user_id`, and the user is redirected back to the partner callback
+- When the user cancels, nothing is created and the partner callback receives `?error=sso_link_cancelled`
+
+The pending request expires after 10 minutes (`PARTNER_SSO_LINK_CONFIRMATION_TTL_SECONDS`), works once, and only for the user that started it. The partner token is not kept in it: it was validated when the request started. The privileged account check is done again when the user confirms.
 
 #### Outcome:
 First-time SSO users get properly linked. From now on, future logins are seamless. This is first-time partner access.
@@ -464,6 +469,18 @@ The authorization flow cannot tell these apart, because both look exactly the sa
 - The partner receives an identifiable error and can inform the user
 
 An `external_user_id` that legitimately changed is updated through the SSO management endpoint below, which is a server to server operation and therefore does not depend on any browser session.
+
+### Privileged accounts
+
+Staff and superuser accounts (`is_staff` or `is_superuser`) are never logged in nor linked through the partner SSO, because whoever holds a partner token controls every account linked to that partner. The rule is enforced in layers, since each one covers a gap of the others:
+
+- **SSO flow**: an existing link of a privileged account does not log it in, even when the account became privileged after being linked. A privileged account with an open session is not linked, and the session is not used to authorize the partner. The partner is redirected back with `?error=sso_link_refused`, which carries no account data. It is only returned for privileged accounts, so a token holder who tries an external ID can tell that its account is privileged. The server logs a warning.
+- **Model**: `SSOPartnerIntegration.clean()` and `save()` refuse a privileged account, so the Django admin (as a validation error), scripts and the management endpoint cannot create or keep one alive. `bulk_create` and `QuerySet.update` skip `save()`, which is why the SSO flow checks the account too.
+- **Management endpoint**: `PATCH` of a privileged link answers 403. `DELETE` keeps working, so a partner can remove the link.
+- **Admin**: the links can be filtered by `user__is_staff` and `user__is_superuser`.
+- **Audit**: links that already existed, or that belong to accounts promoted later, are not removed automatically, because that is an operator decision. List them with `python manage.py lms audit_privileged_sso_links`, and delete them with `--delete`.
+
+Privileged accounts, having no link, do not pass the `filter_enroll_only_if_sso_completed` enrollment filter. They should use a personal non-staff account to enroll in SSO gated courses.
 
 ## SSO management endpoint
 

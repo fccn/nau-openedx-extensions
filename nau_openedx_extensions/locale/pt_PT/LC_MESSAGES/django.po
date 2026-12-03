@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: equipa@nau.edu.pt\n"
-"POT-Creation-Date: 2026-09-29 16:37+0100\n"
+"POT-Creation-Date: 2026-12-03 16:09+0000\n"
 "PO-Revision-Date: 2025-07-17 15:32+0100\n"
 "Last-Translator: Ivo Branco <ivo.branco@fccn.pt>\n"
 "Language: pt_PT\n"
@@ -471,6 +471,12 @@ msgstr ""
 "A integração com o parceiro não tem permissão para inscrever utilizadores"
 " neste curso. Por favor, contacte o suporte."
 
+#: nau_openedx_extensions/partner_integration/privileged_accounts.py:32
+msgid "Staff and superuser accounts can not be linked to a partner SSO."
+msgstr ""
+"As contas de staff e de superutilizador não podem ser associadas a um SSO"
+" de parceiro."
+
 #: nau_openedx_extensions/settings/common.py:37
 msgid "Certificate"
 msgstr "Certificado"
@@ -613,6 +619,39 @@ msgid ""
 msgstr ""
 "Os relatórios listados abaixo estão disponíveis para download, "
 "identificados pela data e hora de criação no fuso horário de UTC."
+
+#: nau_openedx_extensions/templates/partner_integration/confirm_sso_link.html:11
+#: nau_openedx_extensions/templates/partner_integration/confirm_sso_link.html:16
+msgid "Link your NAU account"
+msgstr "Associar a sua conta NAU"
+
+#: nau_openedx_extensions/templates/partner_integration/confirm_sso_link.html:18
+#, python-brace-format
+msgid ""
+"{partner} asked to link your {partner} account to your NAU account "
+"{username}."
+msgstr ""
+"{partner} pediu para associar a sua conta {partner} à sua conta NAU "
+"{username}."
+
+#: nau_openedx_extensions/templates/partner_integration/confirm_sso_link.html:21
+#, python-brace-format
+msgid ""
+"After linking, anyone who signs in to {partner} with this account will be"
+" signed in to NAU as you. Only continue if you started this from "
+"{partner}."
+msgstr ""
+"Após a associação, quem iniciar sessão em {partner} com esta conta ficará"
+" com a sessão iniciada no NAU como si. Só continue se iniciou este pedido"
+" em {partner}."
+
+#: nau_openedx_extensions/templates/partner_integration/confirm_sso_link.html:26
+msgid "Link my account"
+msgstr "Associar a minha conta"
+
+#: nau_openedx_extensions/templates/partner_integration/confirm_sso_link.html:27
+msgid "Cancel"
+msgstr "Cancelar"
 
 #: nau_openedx_extensions/templates/profile_completion/_panel.html:47
 msgid "Go to my account"

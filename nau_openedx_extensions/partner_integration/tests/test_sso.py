@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 
 from nau_openedx_extensions.partner_integration.factories import PartnerAPIClientFactory, SSOPartnerIntegrationFactory
 from nau_openedx_extensions.partner_integration.models import SSOPartnerIntegration
+from nau_openedx_extensions.partner_integration.views import SSO_PENDING_LINK_SESSION_KEY
 
 Application = get_application_model()
 
@@ -75,6 +76,15 @@ class TestCustomAuthorizationView(TransactionTestCase):
 
         return url
 
+    def confirm_link(self, response):
+        """Follows the redirect to the confirmation page and confirms the link, as the user would."""
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, "/nau-openedx-extensions/partner-integration/sso/confirm/")
+        self.assertEqual(self.client.get(response.url).status_code, 200)
+
+        nonce = self.client.session[SSO_PENDING_LINK_SESSION_KEY]["nonce"]
+        return self.client.post(response.url, {"nonce": nonce, "action": "confirm"})
+
     def test_sso_redirect_login_page_success(self):
         """
         Validates the sso process redirects to login page
@@ -99,6 +109,8 @@ class TestCustomAuthorizationView(TransactionTestCase):
         self.assertTrue(logged_in)
 
         response = self.client.get(url)
+        self.assertFalse(SSOPartnerIntegration.objects.exists())
+        response = self.confirm_link(response)
 
         sso_register = SSOPartnerIntegration.objects.get(external_user_id="123456789")
         self.assertIsNotNone(sso_register)
@@ -202,7 +214,7 @@ class TestCustomAuthorizationView(TransactionTestCase):
         logged_in = self.client.login(username="userexample", password="correct_password")
         self.assertTrue(logged_in)
 
-        response = self.client.get(url)
+        response = self.confirm_link(self.client.get(url))
 
         self.assertTrue(
             SSOPartnerIntegration.objects.filter(
@@ -229,8 +241,9 @@ class TestCustomAuthorizationView(TransactionTestCase):
         logged_in = self.client.login(username="userexample", password="correct_password")
         self.assertTrue(logged_in)
 
+        response = self.client.get(url)
         with patch.object(SSOPartnerIntegration.objects, "create", side_effect=IntegrityError):
-            response = self.client.get(url)
+            response = self.confirm_link(response)
 
         self.assertFalse(SSOPartnerIntegration.objects.filter(user=user).exists())
 
