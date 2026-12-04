@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: equipa@nau.edu.pt\n"
-"POT-Creation-Date: 2026-12-03 16:09+0000\n"
+"POT-Creation-Date: 2026-12-04 15:35+0000\n"
 "PO-Revision-Date: 2025-07-17 15:32+0100\n"
 "Last-Translator: Ivo Branco <ivo.branco@fccn.pt>\n"
 "Language: pt_PT\n"
@@ -471,7 +471,7 @@ msgstr ""
 "A integração com o parceiro não tem permissão para inscrever utilizadores"
 " neste curso. Por favor, contacte o suporte."
 
-#: nau_openedx_extensions/partner_integration/privileged_accounts.py:32
+#: nau_openedx_extensions/partner_integration/privileged_accounts.py:50
 msgid "Staff and superuser accounts can not be linked to a partner SSO."
 msgstr ""
 "As contas de staff e de superutilizador não podem ser associadas a um SSO"
