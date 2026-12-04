@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: equipa@nau.edu.pt\n"
-"POT-Creation-Date: 2026-12-03 16:09+0000\n"
+"POT-Creation-Date: 2026-12-04 15:35+0000\n"
 "PO-Revision-Date: 2021-02-15 15:56+0000\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: en\n"
@@ -427,7 +427,7 @@ msgid ""
 "course. Please contact support."
 msgstr ""
 
-#: nau_openedx_extensions/partner_integration/privileged_accounts.py:32
+#: nau_openedx_extensions/partner_integration/privileged_accounts.py:50
 msgid "Staff and superuser accounts can not be linked to a partner SSO."
 msgstr ""
 
