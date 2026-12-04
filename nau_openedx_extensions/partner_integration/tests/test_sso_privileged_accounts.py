@@ -3,10 +3,12 @@ Tests that keep privileged accounts out of the partner SSO, and that require the
 logged in user to confirm a new link. See https://github.com/fccn/nau-technical/issues/1170.
 """
 import time
+from contextlib import contextmanager
 from io import StringIO
 from unittest.mock import patch
 
 from common.djangoapps.student.tests.factories import UserFactory
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.forms import modelform_factory
@@ -383,6 +385,77 @@ class TestLinkConfirmation(PrivilegedSSOTestCase):
 
         self.assertEqual(response.url, f"{CALLBACK_URI}/?error=sso_link_conflict")
         self.assertEqual(SSOPartnerIntegration.objects.get().user, other_user)
+
+
+class TestPromotionOutsideTheWebProcess(PrivilegedSSOTestCase):
+    """
+    The LMS serves `request.user` from a cache that only saves made in the web processes
+    clear. An account promoted from a shell, a management command or a task keeps its old
+    flags there while the database already has the new ones.
+    """
+
+    @contextmanager
+    def promoted_behind_the_cache(self, **roles):
+        """Promotes the learner in the database while the requests keep getting the old user."""
+        user_model = get_user_model()
+        stale_user = user_model.objects.get(pk=self.learner.pk)
+        user_model.objects.filter(pk=self.learner.pk).update(**roles)
+
+        with patch.object(user_model, "get_cached", create=True, return_value=stale_user):
+            yield stale_user
+
+    def test_the_new_link_of_an_account_promoted_outside_the_web_process_is_refused(self):
+        self.login(self.learner)
+
+        with self.promoted_behind_the_cache(is_staff=True):
+            response = self.authorize("987654321")
+
+        self.assertFalse(response.wsgi_request.user.is_staff)
+        self.assertEqual(response.url, REFUSED_URL)
+        self.assertNotIn(SSO_PENDING_LINK_SESSION_KEY, self.client.session)
+        self.assert_no_links()
+
+    def test_the_confirmation_page_of_an_account_promoted_while_pending_is_not_shown(self):
+        self.login(self.learner)
+        self.authorize("987654321")
+
+        with self.promoted_behind_the_cache(is_superuser=True):
+            response = self.client.get(CONFIRM_ENDPOINT)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, DEFAULT_NAU_URI)
+        self.assertNotIn(SSO_PENDING_LINK_SESSION_KEY, self.client.session)
+
+    def test_the_confirmation_of_an_account_promoted_while_pending_is_refused(self):
+        self.login(self.learner)
+        self.authorize("987654321")
+        nonce = self.nonce()
+
+        with self.promoted_behind_the_cache(is_staff=True):
+            response = self.client.post(CONFIRM_ENDPOINT, {"nonce": nonce, "action": "confirm"})
+
+        self.assertEqual(response.url, REFUSED_URL)
+        self.assert_no_links()
+
+    def test_the_model_refuses_a_stale_user_object(self):
+        with self.promoted_behind_the_cache(is_staff=True) as stale_user:
+            self.assertFalse(stale_user.is_staff)
+
+            with self.assertRaises(ValidationError):
+                SSOPartnerIntegration.objects.create(
+                    user=stale_user, partner_client=self.partner_client, external_user_id="1")
+
+        self.assert_no_links()
+
+    def test_a_stale_user_is_not_a_reason_to_refuse_a_learner(self):
+        self.login(self.learner)
+        self.authorize("987654321")
+        nonce = self.nonce()
+
+        with self.promoted_behind_the_cache():
+            response = self.client.post(CONFIRM_ENDPOINT, {"nonce": nonce, "action": "confirm"})
+
+        self.assertEqual(response.url, f"{CALLBACK_URI}/?nau_user=learner&external_user_id=987654321")
 
 
 class TestAuditPrivilegedSSOLinks(PrivilegedSSOTestCase):
