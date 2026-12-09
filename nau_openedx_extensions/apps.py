@@ -118,3 +118,9 @@ class NauOpenEdxConfig(AppConfig):
             install_upload_students_csv_wrapper  # pylint: disable=import-outside-toplevel # noqa
 
         install_upload_students_csv_wrapper()
+
+        # Keep the citizens' personal data out of the SAML debug_mode logs of
+        # third_party_auth (fccn/nau-technical#1195).
+        from nau_openedx_extensions.utils import saml_debug_logs  # pylint: disable=import-outside-toplevel # noqa
+
+        saml_debug_logs.install()
