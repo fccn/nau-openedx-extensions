@@ -54,6 +54,13 @@ class NauOpenEdxConfig(AppConfig):
 
         certificate_date.install()
 
+        # Find the posts a user voted for with a MongoDB query instead of reading every forum post
+        # (fccn/nau-technical#1223).
+        from nau_openedx_extensions.forum_mongodb import \
+            user_voted_ids  # pylint: disable=import-outside-toplevel # noqa
+
+        user_voted_ids.install()
+
         # Override the default Video xBlock the _poster private function.
         # Override the class was giving more work because of the html dependencies
         # was being loaded from the new package. So it was more easy just replace the
