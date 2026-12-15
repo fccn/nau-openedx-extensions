@@ -103,6 +103,10 @@ def plugin_settings(settings):
     settings.NAU_SESSION_TOUCH_INTERVAL_SECONDS = 600
     _register_session_touch_middleware(settings)
 
+    # fccn/nau-technical#1036, #1226: kill switch of the endpoint that sends a browser that opens the authoring
+    # MFE without a Studio session through the Studio login, see studio.session_gate.
+    settings.NAU_STUDIO_SESSION_GATE_ENABLED = True
+
     settings.SCORMXBLOCK_ASYNC_THRESHOLD = 500
     settings.NAU_SITE_CONFIGURATION_HELPERS_MODULE = (
         "nau_openedx_extensions.edxapp_wrapper.backends.site_configuration_helpers_l_v1"
