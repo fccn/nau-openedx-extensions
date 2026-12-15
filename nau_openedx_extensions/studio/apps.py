@@ -12,6 +12,13 @@ class NauOpenCmsConfig(AppConfig):
     name = "nau_openedx_extensions.studio"
     verbose_name = "NAU openedX extensions for studio"
     plugin_app = {
+        "url_config": {
+            "cms.djangoapp": {
+                "namespace": "nau-openedx-extensions",
+                "regex": r"^nau-openedx-extensions/",
+                "relative_path": "urls",
+            },
+        },
         "settings_config": {
             'cms.djangoapp': {
                 'common': {'relative_path': 'settings.common'},
