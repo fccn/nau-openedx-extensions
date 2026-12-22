@@ -49,6 +49,15 @@ def plugin_settings(settings):
     settings.NAU_CONTENT_MODULE = getattr(settings, "ENV_TOKENS", {}).get(
         "NAU_CONTENT_MODULE", settings.NAU_CONTENT_MODULE
     )
+    settings.NAU_THIRD_PARTY_AUTH_MODULE = getattr(settings, "ENV_TOKENS", {}).get(
+        "NAU_THIRD_PARTY_AUTH_MODULE", settings.NAU_THIRD_PARTY_AUTH_MODULE
+    )
+    # Third party auth error messages (fccn/nau-technical#839), see settings/common.py. The LMS and Studio
+    # configurations are applied before this, so a value set there, null to turn it off, is kept.
+    if not hasattr(settings, "NAU_THIRD_PARTY_AUTH_ERROR_MESSAGE"):
+        settings.NAU_THIRD_PARTY_AUTH_ERROR_MESSAGE = (
+            "nau_openedx_extensions.third_party_auth.error_messages.get_error_message"
+        )
     settings.NAU_CC_ALLOWED_SLUG = getattr(settings, "ENV_TOKENS", {}).get(
         "NAU_CC_ALLOWED_SLUG", settings.NAU_CC_ALLOWED_SLUG
     )

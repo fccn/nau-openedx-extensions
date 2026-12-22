@@ -12,6 +12,10 @@ NAU Open edX extensions is a [django app plugin](https://github.com/edx/edx-plat
 [Field mapping, validation and required configuration](docs/extended_profile_fields.rst) for the NAU
 characterization data (NIF, employment situation, NUTS, CAE4).
 
+## Third party auth error messages
+[Which third party auth error messages are shown](docs/third_party_auth_error_messages.rst), and where to find the
+original message in the logs.
+
 ## Python
 
 This package requires the same Python version of the edx-platform.

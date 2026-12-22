@@ -28,3 +28,16 @@ This is the list of settings that you can alter globally:
     Default: ``600``
 
     How often, at most, the Studio session keep-alive middleware touches an active session.
+
+- **NAU_THIRD_PARTY_AUTH_ERROR_MESSAGE**
+    Default: not set; ``'nau_openedx_extensions.third_party_auth.error_messages.get_error_message'`` from the
+    production settings
+
+    The extension point that replaces the third party auth error messages with details from the request
+    (fccn/nau-technical#839). Set it to ``null`` in the LMS configuration to turn it off. See
+    ``docs/third_party_auth_error_messages.rst``.
+
+- **NAU_THIRD_PARTY_AUTH_MODULE**
+    Default: ``'nau_openedx_extensions.edxapp_wrapper.backends.third_party_auth_t_v1'``
+
+    Defines the module's path to use as the backend for edx-platform third party auth module.

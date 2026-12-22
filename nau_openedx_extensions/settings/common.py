@@ -125,6 +125,11 @@ def plugin_settings(settings):
     settings.NAU_INSTRUCTOR_TASK_MODULE = "nau_openedx_extensions.edxapp_wrapper.backends.instructor_task_r_v1"
     settings.NAU_SITE_CONFIGURATION_MODULE = "nau_openedx_extensions.edxapp_wrapper.backends.site_configuration_r_v1"
     settings.NAU_CONTENT_MODULE = "nau_openedx_extensions.edxapp_wrapper.backends.content_r_v1"
+    settings.NAU_THIRD_PARTY_AUTH_MODULE = "nau_openedx_extensions.edxapp_wrapper.backends.third_party_auth_t_v1"
+
+    # fccn/nau-technical#839: NAU_THIRD_PARTY_AUTH_ERROR_MESSAGE, the extension point that replaces the third party
+    # auth error messages with details from the request, is not set here, so that the edx-platform tests, which only
+    # load these common settings, keep the upstream messages. settings/production.py sets it.
 
     # Phase 2 report identity columns (fccn/nau-technical#955): when enabled,
     # every CSV course report is prepended with course_id and, on learner-grain
