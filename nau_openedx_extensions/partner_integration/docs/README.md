@@ -333,6 +333,7 @@ It classifies mainly in three states, in quick words:
 - Issued by the partner
 - Validated by ClientJWTAuthentication
 - Identifies which partner client is calling us
+- Has its own audience (`JWT_PARTNER_AUDIENCE`, default `nau-partner-api`) and the claim `token_type=partner`, and no user claims. The Open edX user APIs reject it, and the partner APIs reject user tokens.
 
 #### external_user_id
 - The user identifier on the partner system
@@ -357,7 +358,7 @@ The model that represents each partner client that consumes our partner integrat
 http://lms.local.nau.fccn.pt/nau-openedx-extensions/partner-integration/sso/authorize/
 ?client_id=wFkgI0PDXXSYkrLwC4I3pe4t7lhwmWbjScJUULW3
 &redirect_uri=https://example.com
-&jwt_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiMiIsInVzZXJuYW1lIjoiZ3RyYWluaW5nIiwiZXhwIjoxNzY3MDM3NzM5LCJpYXQiOjE3NjcwMzA1MzksImlzcyI6Imh0dHA6Ly9sbXMubG9jYWwubmF1LmZjY24ucHQvb2F1dGgyIiwiYXVkIjoib3BlbmVkeCJ9.5uf1q78l9jdKJ9n-Wu94IYPgtCRQknTCacHtjeGI0m0
+&jwt_token=<partner token>
 &external_user_id=123456789
 ```
 #### client_id

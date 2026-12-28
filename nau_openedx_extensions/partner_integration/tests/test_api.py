@@ -3,8 +3,11 @@ import base64
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
-from common.djangoapps.student.tests.factories import CourseEnrollmentFactory
-from django.test import TransactionTestCase
+import jwt
+from common.djangoapps.student.tests.factories import CourseEnrollmentFactory, UserFactory
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from lms.djangoapps.certificates.tests.factories import GeneratedCertificateFactory
 from openedx.core.djangoapps.content.course_overviews.tests.factories import CourseOverviewFactory
@@ -174,6 +177,152 @@ class TestPartnerClientTokenView(TransactionTestCase):
         self.assertEqual(response.status_code, 200)
         token = response.data["access_token"]
         self.assert_is_jwt(token)
+
+
+@override_settings(
+    JWT_AUTH={
+        **settings.JWT_AUTH,
+        "JWT_ISSUERS": [
+            {
+                "ISSUER": settings.JWT_AUTH["JWT_ISSUER"],
+                "AUDIENCE": settings.JWT_AUTH["JWT_AUDIENCE"],
+                "SECRET_KEY": settings.JWT_AUTH["JWT_SECRET_KEY"],
+            }
+        ],
+    }
+)
+class TestPartnerAndUserTokensAreSeparate(TransactionTestCase):
+    """
+    Partner tokens and user tokens must not be interchangeable.
+
+    The user token issuer is aligned with the JWT settings, so the platform accepts the user tokens
+    built here, and the rejection of a partner token comes from the token itself.
+    """
+
+    partner_endpoint = "/nau-openedx-extensions/partner-integration/data-extractor/certificates/"
+    user_endpoint = "/api/user/v1/me"
+
+    def setUp(self):
+        self.http_client = APIClient()
+        self.partner_client = PartnerAPIClientFactory.create(
+            is_active=True,
+            query_security_scope={"base_security_scope": {"org": "TEST_ORG"}},
+        )
+        self.partner_client.password = "correct_password"
+        self.partner_client.save()
+
+    def issue_partner_token(self):
+        """Issues a real partner token through the auth endpoint."""
+        self.http_client.credentials(
+            HTTP_AUTHORIZATION="Token correct_password",
+            HTTP_X_CLIENT_ID=self.partner_client.client_id,
+        )
+        response = self.http_client.post("/nau-openedx-extensions/partner-integration/auth-token/", format="json")
+        self.assertEqual(response.status_code, 200)
+        return response.data["access_token"]
+
+    def encode_user_token(self, user_id, username):
+        """Builds a token the way the platform does for a user: the user audience, and the user claims."""
+        now = datetime.utcnow()
+        payload = {
+            "user_id": user_id,
+            "preferred_username": username,
+            "username": username,
+            "exp": now + timedelta(minutes=5),
+            "iat": now,
+            "iss": settings.JWT_AUTH["JWT_ISSUER"],
+            "aud": settings.JWT_AUTH["JWT_AUDIENCE"],
+        }
+        return jwt.encode(payload, settings.JWT_AUTH["JWT_SECRET_KEY"], algorithm="HS256")
+
+    def get_with_bearer(self, endpoint, token, method="get"):
+        """Calls the partner API, that reads the token from a `Bearer` header."""
+        self.http_client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        return getattr(self.http_client, method)(endpoint, format="json")
+
+    def get_user_api(self, token):
+        """Calls the user API, that reads the token from a `JWT` header."""
+        self.http_client.credentials(HTTP_AUTHORIZATION=f"JWT {token}")
+        return self.http_client.get(self.user_endpoint, format="json")
+
+    def test_partner_token_has_own_audience_and_type(self):
+        claims = jwt.decode(self.issue_partner_token(), options={"verify_signature": False})
+
+        self.assertEqual(claims["aud"], ClientJWTAuthentication.get_partner_audience())
+        self.assertNotEqual(claims["aud"], settings.JWT_AUTH["JWT_AUDIENCE"])
+        self.assertEqual(claims["token_type"], "partner")
+        self.assertNotIn("username", claims)
+
+    def test_partner_token_works_in_the_partner_api(self):
+        response = self.get_with_bearer(self.partner_endpoint, self.issue_partner_token(), method="post")
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_user_token_is_rejected_by_the_partner_api(self):
+        """A user whose id equals the id of a partner client must not authenticate as that client."""
+        user = UserFactory.create(id=self.partner_client.id)
+        token = self.encode_user_token(user.id, user.username)
+
+        response = self.get_with_bearer(self.partner_endpoint, token, method="post")
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_user_token_is_accepted_by_the_user_api(self):
+        user = UserFactory.create()
+
+        response = self.get_user_api(self.encode_user_token(user.id, user.username))
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_partner_token_is_rejected_by_the_user_api(self):
+        response = self.get_user_api(self.issue_partner_token())
+
+        self.assertEqual(response.status_code, 401)
+        self.assertFalse(get_user_model().objects.filter(username=self.partner_client.username).exists())
+
+    def test_partner_token_with_the_user_audience_is_rejected_by_the_partner_api(self):
+        now = datetime.utcnow()
+        token = jwt.encode(
+            {
+                "partner_client_id": str(self.partner_client.id),
+                "token_type": "partner",
+                "exp": now + timedelta(minutes=5),
+                "iat": now,
+                "iss": settings.JWT_AUTH["JWT_ISSUER"],
+                "aud": settings.JWT_AUTH["JWT_AUDIENCE"],
+            },
+            settings.JWT_AUTH["JWT_SECRET_KEY"],
+            algorithm="HS256",
+        )
+
+        response = self.get_with_bearer(self.partner_endpoint, token, method="post")
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_token_without_the_partner_type_is_rejected_by_the_partner_api(self):
+        now = datetime.utcnow()
+        token = jwt.encode(
+            {
+                "partner_client_id": str(self.partner_client.id),
+                "exp": now + timedelta(minutes=5),
+                "iat": now,
+                "iss": settings.JWT_AUTH["JWT_ISSUER"],
+                "aud": ClientJWTAuthentication.get_partner_audience(),
+            },
+            settings.JWT_AUTH["JWT_SECRET_KEY"],
+            algorithm="HS256",
+        )
+
+        response = self.get_with_bearer(self.partner_endpoint, token, method="post")
+
+        self.assertEqual(response.status_code, 401)
+
+    @override_settings(JWT_PARTNER_AUDIENCE="custom-partner-audience")
+    def test_partner_audience_can_be_configured(self):
+        token = self.issue_partner_token()
+
+        self.assertEqual(jwt.decode(token, options={"verify_signature": False})["aud"], "custom-partner-audience")
+        self.assertEqual(self.get_with_bearer(self.partner_endpoint, token, method="post").status_code, 200)
 
 
 class TestCertificateRestExportView(TransactionTestCase, BaseStructure):
