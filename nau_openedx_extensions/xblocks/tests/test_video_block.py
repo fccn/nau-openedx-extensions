@@ -83,3 +83,29 @@ class TestVideoBlock(TestCase):
         # Verify the poster URL is as expected
         expected_url = '//educast.fccn.pt/img/clips/aaaaaa/delivery/cover'
         self.assertEqual(poster_url, expected_url)
+
+    def test_get_educast_poster_surrounding_whitespace(self):
+        """
+        A source URL pasted with leading/trailing whitespace still gets the Educast poster.
+        """
+        customized_poster_method = get_educast_poster_factory(lambda self: None)
+
+        video_block = FakeVideoBlock()
+        video_block.html5_sources = [' https://educast.fccn.pt/vod/clips/21tompfm8r/streaming.m3u8?locale=pt ']
+
+        self.assertEqual(
+            customized_poster_method(video_block),
+            'https://educast.fccn.pt/img/clips/21tompfm8r/delivery/cover',
+        )
+
+    def test_get_educast_poster_unparseable_url_does_not_raise(self):
+        """
+        An Educast URL that does not match the expected patterns falls back to the previous poster.
+        """
+        video_block = FakeVideoBlock()
+
+        for source in ['educast.fccn.pt/vod/clips/abc/streaming.m3u8', 'https://educast.fccn.pt/streaming.m3u8']:
+            with self.subTest(source=source):
+                video_block.html5_sources = [source]
+                self.assertIsNone(get_educast_poster_factory(lambda self: None)(video_block))
+                self.assertEqual(get_educast_poster_factory(lambda self: 'prev.png')(video_block), 'prev.png')
