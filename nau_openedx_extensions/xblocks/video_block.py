@@ -16,16 +16,21 @@ def get_educast_poster_factory(prev_poster_func):
         """
         poster_url = prev_poster_func(self)
         if not poster_url and self.html5_sources:
-            video_src = next(iter(self.html5_sources), None)
+            # authors may paste the URL with surrounding whitespace
+            video_src = (next(iter(self.html5_sources), None) or '').strip()
             is_educast = 'educast.fccn.pt' in video_src  # to work for both educast staging and production
             if is_educast:
                 # from video src like https://staging.educast.fccn.pt/vod/clips/bum66sthd/streaming.m3u8
                 # extract the server base url https://educast.fccn.pt or http://educast.fccn.pt or //educast.fccn.pt
-                server_base_url = re.match(r'^(https?://[^/]+|//[^/]+)', video_src).group(1)
+                server_base_url_match = re.match(r'^(https?://[^/]+|//[^/]+)', video_src)
                 # extract the educast video id like bumu66sthd
-                educast_video_id = re.search(r'/clips/([^/]+)/', video_src).group(1)
-                # construct poster url like https://educast.fccn.pt/img/clips/jpojtray/delivery/cover
-                poster_url = f"{server_base_url}/img/clips/{educast_video_id}/delivery/cover"
+                educast_video_id_match = re.search(r'/clips/([^/]+)/', video_src)
+                # a missing poster must never break the rendering of the whole video block
+                if server_base_url_match and educast_video_id_match:
+                    # construct poster url like https://educast.fccn.pt/img/clips/jpojtray/delivery/cover
+                    poster_url = (
+                        f"{server_base_url_match.group(1)}/img/clips/{educast_video_id_match.group(1)}/delivery/cover"
+                    )
         return poster_url
 
     return get_educast_poster
