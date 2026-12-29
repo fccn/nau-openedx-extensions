@@ -100,7 +100,7 @@ class TestVideoBlock(TestCase):
 
     def test_get_educast_poster_unparseable_url_does_not_raise(self):
         """
-        An Educast URL that does not match the expected patterns falls back to the previous poster.
+        An Educast URL that does not match the expected patterns keeps the previous (empty) poster.
         """
         video_block = FakeVideoBlock()
 
@@ -108,4 +108,12 @@ class TestVideoBlock(TestCase):
             with self.subTest(source=source):
                 video_block.html5_sources = [source]
                 self.assertIsNone(get_educast_poster_factory(lambda self: None)(video_block))
-                self.assertEqual(get_educast_poster_factory(lambda self: 'prev.png')(video_block), 'prev.png')
+
+    def test_get_educast_poster_keeps_an_existing_poster(self):
+        """
+        A poster already provided (e.g. by edx-val) wins and the source is not parsed.
+        """
+        video_block = FakeVideoBlock()
+        video_block.html5_sources = ['https://educast.fccn.pt/vod/clips/abc/streaming.m3u8']
+
+        self.assertEqual(get_educast_poster_factory(lambda self: 'prev.png')(video_block), 'prev.png')
